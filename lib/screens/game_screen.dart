@@ -32,9 +32,6 @@ class _GameScreenState extends State<GameScreen> {
   Player? _userProfile;
   bool _profileLoading = true;
 
-  bool _showResult = false;
-  bool _showWinCelebration = false;
-
   // Staged-betting (strategy) flow state.
   bool _awaitingStrategyChoice = false;
   bool _stagePopulated = false;
@@ -113,22 +110,18 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _handleDismissResult(GameProvider provider) {
+    if (provider.phase != GamePhase.result || _awaitingStrategyChoice) return;
+
     // In strategy mode, pause on the result then prompt the player for the
     // next staged-betting action instead of immediately starting a new round.
     if (provider.stagedBettingEnabled && provider.activeStrategy != null) {
       setState(() {
-        _showResult = false;
-        _showWinCelebration = false;
         _awaitingStrategyChoice = true;
       });
       _showStrategyPrompt(provider);
       return;
     }
 
-    setState(() {
-      _showResult = false;
-      _showWinCelebration = false;
-    });
     provider.startNewRound();
   }
 
@@ -211,35 +204,15 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  void _showResultPopup(GameProvider provider) {
-    if (provider.lastPayout != null) {
-      setState(() {
-        _showResult = true;
-        if (provider.lastPayout!.netResult > 0) {
-          _showWinCelebration = true;
-        }
-      });
-    } else {
-      provider.startNewRound();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Consumer<GameProvider>(
       builder: (context, provider, child) {
-        // Automatically trigger results display when wheel stops spinning.
-        // Suppressed while awaiting a strategy choice so the result popup does
-        // not re-appear behind the strategy prompt.
-        final isResultPhase = provider.phase == GamePhase.result;
-        if (isResultPhase &&
-            !_showResult &&
+        final payout = provider.lastPayout;
+        final showResult = provider.phase == GamePhase.result &&
             !_awaitingStrategyChoice &&
-            provider.currentResult != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _showResultPopup(provider);
-          });
-        }
+            provider.currentResult != null &&
+            payout != null;
 
         // Auto-populate staged bets when entering the betting phase.
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -333,13 +306,13 @@ class _GameScreenState extends State<GameScreen> {
               // 5. Result Display Blur Overlay
               ResultDisplay(
                 result: provider.currentResult,
-                payout: provider.lastPayout,
-                visible: _showResult,
+                payout: payout,
+                visible: showResult,
                 onDismiss: () => _handleDismissResult(provider),
               ),
 
               // 6. Confetti Win Celebration
-              WinCelebration(show: _showWinCelebration),
+              WinCelebration(show: showResult && payout.netResult > 0),
 
               // 7. Toast Funds Error Display
               if (provider.fundError != null) _buildToast(provider),

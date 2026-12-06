@@ -497,19 +497,21 @@ class GameProvider extends ChangeNotifier {
     // wheel is already spinning, so the bet is never deducted twice.
     if (_phase != GamePhase.betting && _phase != GamePhase.locked) return null;
 
-    // Archive current bets for Rebet
-    _lastSpinBets = Map.from(_bets).map(
-      (key, value) => MapEntry(
-        key,
-        PlacedBet(
-          betId: value.betId,
-          amount: value.amount,
-          chips: List.from(value.chips),
-        ),
-      ),
-    );
-
     final double betTotal = totalBet;
+    // A no-wager spin leaves the last wager available for Rebet.
+    if (betTotal > 0) {
+      _lastSpinBets = _bets.map(
+        (key, value) => MapEntry(
+          key,
+          PlacedBet(
+            betId: value.betId,
+            amount: value.amount,
+            chips: List.from(value.chips),
+          ),
+        ),
+      );
+    }
+
     _balance -= betTotal;
     _phase = GamePhase.spinning;
     _deleteMode = false;
@@ -537,16 +539,26 @@ class GameProvider extends ChangeNotifier {
   }
 
   /// Called when spin animation completes. Resolves payouts.
-  void resolveResult() async {
-    if (_currentResult == null) return;
-
-    _phase = GamePhase.result;
+  Future<void> resolveResult() async {
+    final result = _currentResult;
+    if (_phase != GamePhase.spinning || result == null) return;
 
     final betList = _bets.values.toList();
-    final payout = Payouts.calculatePayouts(betList, _currentResult!);
-    _lastPayout = payout;
+    final payout = Payouts.calculatePayouts(betList, result);
+    final double spinBetTotal = betList.fold(0.0, (sum, b) => sum + b.amount);
+    final double winAmount = payout.totalReturned - spinBetTotal;
 
+    _phase = GamePhase.result;
+    _lastPayout = payout;
     _balance += payout.totalReturned;
+    _sessionStats['lastBet'] = spinBetTotal;
+    _sessionStats['lastWin'] = winAmount;
+    _sessionStats['sessionWin'] =
+        (_sessionStats['sessionWin'] ?? 0.0) + winAmount;
+    _history.insert(0, result);
+    if (_history.length > 25) {
+      _history = _history.sublist(0, 25);
+    }
     notifyListeners();
 
     // Sync payout/return with server in the background
@@ -563,10 +575,6 @@ class GameProvider extends ChangeNotifier {
       );
     }
 
-    // Update session stats
-    final double spinBetTotal = betList.fold(0.0, (sum, b) => sum + b.amount);
-    final double winAmount = payout.totalReturned - spinBetTotal;
-
     // Record this spin in the session history (net result + balance after).
     _logSpinToSession(spinBetTotal, winAmount, _balance);
 
@@ -577,18 +585,7 @@ class GameProvider extends ChangeNotifier {
       soundEngine.playLossSound();
     }
 
-    _sessionStats['lastBet'] = spinBetTotal;
-    _sessionStats['lastWin'] = winAmount;
-    _sessionStats['sessionWin'] =
-        (_sessionStats['sessionWin'] ?? 0.0) + winAmount;
-
-    // Add to history
-    _history.insert(0, _currentResult!);
-    if (_history.length > 25) {
-      _history = _history.sublist(0, 25);
-    }
     await _saveHistory();
-    notifyListeners();
   }
 
   /// Move back to betting phase after result display.
