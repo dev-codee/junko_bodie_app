@@ -31,13 +31,6 @@ final List<List<int>> gridRows = [
   column1st,
 ];
 
-Color getCellBg(int num) {
-  final color = RNG.getNumberColor(num);
-  if (color == 'red') return AppColors.rouletteRed;
-  if (color == 'green') return AppColors.rouletteGreen;
-  return AppColors.rouletteBlack;
-}
-
 /// A single interactive number cell on the felt table.
 class NumberCell extends StatefulWidget {
   final int num;
@@ -215,15 +208,9 @@ class _NumberCellState extends State<NumberCell> with SingleTickerProviderStateM
                               ? 100
                               : widget.tableAppearance == 'modern' ? 7 : 0,
                         ),
-                        color: widget.tableAppearance == 'minimal'
-                            ? Colors.transparent
-                            : widget.tableAppearance == 'modern'
-                                ? (RNG.getNumberColor(widget.num) == 'red'
-                                    ? const Color(0xFFC9474E)
-                                    : RNG.getNumberColor(widget.num) == 'green'
-                                        ? const Color(0xFF217C60)
-                                        : const Color(0xFF354350))
-                                : getCellBg(widget.num),
+                        color: tablePocketBackground(
+                          RNG.getNumberColor(widget.num), widget.tableAppearance,
+                        ),
                         border: widget.tableAppearance == 'minimal'
                             ? Border.all(color: Colors.transparent)
                             : Border.all(
@@ -260,13 +247,9 @@ class _NumberCellState extends State<NumberCell> with SingleTickerProviderStateM
                                   : GoogleFonts.inter(
                                       fontSize: widget.isCompact ? 14 : 18,
                                       fontWeight: FontWeight.w800,
-                                      color: widget.tableAppearance != 'minimal'
-                                          ? Colors.white
-                                          : RNG.getNumberColor(widget.num) == 'red'
-                                              ? const Color(0xFFFFC4C0)
-                                              : RNG.getNumberColor(widget.num) == 'green'
-                                                  ? const Color(0xFFA3FFC4)
-                                                  : Colors.white,
+                                      color: tablePocketText(
+                                        RNG.getNumberColor(widget.num), widget.tableAppearance,
+                                      ),
                                     ))
                               .copyWith(height: 1.0),
                         ),

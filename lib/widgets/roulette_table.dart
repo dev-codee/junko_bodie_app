@@ -13,11 +13,13 @@ import 'package:junko_bodie/audio/audio_engine.dart';
 class RouletteTable extends StatefulWidget {
   final bool tournamentMode;
   final VoidCallback? onInteract;
+  final ValueChanged<int>? onBetTimeChanged;
 
   const RouletteTable({
     super.key,
     this.tournamentMode = false,
     this.onInteract,
+    this.onBetTimeChanged,
   });
 
   @override
@@ -230,6 +232,7 @@ class _RouletteTableState extends State<RouletteTable> {
                                                               right: -80,
                                                               child: BetTimer(
                                                                 duration: 30,
+                                                                onTimeChanged: widget.onBetTimeChanged,
                                                                 isActive:
                                                                     canBet,
                                                                 onTimeout: () =>
@@ -573,12 +576,14 @@ class BetTimer extends StatefulWidget {
   final int duration;
   final bool isActive;
   final VoidCallback onTimeout;
+  final ValueChanged<int>? onTimeChanged;
 
   const BetTimer({
     Key? key,
     required this.duration,
     required this.isActive,
     required this.onTimeout,
+    this.onTimeChanged,
   }) : super(key: key);
 
   @override
@@ -619,17 +624,15 @@ class _BetTimerState extends State<BetTimer> {
 
   void _startTimer() {
     _stopTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.isActive) widget.onTimeChanged?.call(_timeLeft);
+    });
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_timeLeft <= 1) {
-        setState(() {
-          _timeLeft = 0;
-        });
+      setState(() => _timeLeft--);
+      widget.onTimeChanged?.call(_timeLeft);
+      if (_timeLeft == 0) {
         _stopTimer();
         widget.onTimeout();
-      } else {
-        setState(() {
-          _timeLeft--;
-        });
       }
     });
   }

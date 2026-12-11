@@ -11,6 +11,8 @@ import 'package:junko_bodie/services/session_history_service.dart';
 import 'package:junko_bodie/audio/audio_engine.dart';
 import 'package:junko_bodie/models/strategy.dart';
 
+typedef _ChipPlacement = ({String betId, double amount, Object action});
+
 /// GameProvider — State management for the roulette game.
 /// Ported from React useGameState.ts hook using the Provider (ChangeNotifier) pattern.
 class GameProvider extends ChangeNotifier {
@@ -32,7 +34,8 @@ class GameProvider extends ChangeNotifier {
   List<SpinResult> _history = [];
 
   Map<String, PlacedBet> _lastSpinBets = {};
-  final List<Map<String, dynamic>> _betPlacementHistory = [];
+  final List<_ChipPlacement> _betPlacementHistory = [];
+  List<_ChipPlacement> _lastSpinPlacements = [];
   bool _deleteMode = false;
   String? _deleteModeTarget;
   String? _fundError;
@@ -222,90 +225,85 @@ class GameProvider extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Place a chip on a bet zone.
-  void placeBet(String betId) {
-    if (_phase != GamePhase.betting) return;
+  /// Place one chip on the table using the same board as the racetrack.
+  void placeBet(String betId) => placeWager([(betId: betId, chips: 1)]);
 
-    final definition = Bets.betMap[betId];
-    if (definition == null) return;
-
-    if (_balance - totalBet < _selectedChip) {
-      triggerFundError();
-      return;
+  /// Place a wager as a single action after checking every part and its total.
+  bool placeWager(List<BetChipCount> legs, {int units = 1}) {
+    if (_phase != GamePhase.betting || legs.isEmpty || units < 1 || units > 10 ||
+        !_selectedChip.isFinite || _selectedChip <= 0) {
+      return false;
     }
 
+    var chipCount = 0;
+    for (final leg in legs) {
+      if (!Bets.supportsWheel(leg.betId, _wheelType) || leg.chips <= 0) return false;
+      chipCount += leg.chips * units;
+    }
+    final cost = chipCount * _selectedChip;
+    if (cost > _balance - totalBet) {
+      triggerFundError();
+      return false;
+    }
+
+    final action = Object();
+    for (final leg in legs) {
+      _appendChips(leg.betId, List.filled(leg.chips * units, _selectedChip), action);
+    }
+    if (chipCount == 1) {
+      soundEngine.playChipSound();
+    } else {
+      soundEngine.playSwoosh();
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void _appendChips(String betId, List<double> chips, Object action, {String? playerInitial}) {
     final existing = _bets[betId];
-    if (existing != null) {
-      _bets[betId] = PlacedBet(
-        betId: betId,
-        amount: existing.amount + _selectedChip,
-        chips: [...existing.chips, _selectedChip],
-      );
+    _bets[betId] = PlacedBet(
+      betId: betId,
+      amount: chips.fold(existing?.amount ?? 0.0, (sum, chip) => sum + chip),
+      chips: [...?existing?.chips, ...chips],
+      customColor: existing?.customColor,
+      playerInitial: existing?.playerInitial ?? playerInitial,
+    );
+    _betPlacementHistory.addAll(chips.map((amount) => (betId: betId, amount: amount, action: action)));
+  }
+
+  void _removeTopChip(String betId) {
+    final bet = _bets[betId]!;
+    if (bet.chips.length == 1) {
+      _bets.remove(betId);
     } else {
       _bets[betId] = PlacedBet(
         betId: betId,
-        amount: _selectedChip,
-        chips: [_selectedChip],
+        amount: bet.amount - bet.chips.last,
+        chips: bet.chips.sublist(0, bet.chips.length - 1),
+        customColor: bet.customColor,
+        playerInitial: bet.playerInitial,
       );
     }
-
-    // Chip-placement tick, matching the web's BettingLayout playChipSound().
-    soundEngine.playChipSound();
-
-    _betPlacementHistory.add({'betId': betId, 'amount': _selectedChip});
-    notifyListeners();
+    if (_bets.isEmpty) _deleteMode = false;
   }
 
-  /// Remove last chip from a bet zone (manual right-click/long-press).
+  /// Remove one chip from a specific zone and from its original undo group.
   void removeBet(String betId) {
     if (_phase != GamePhase.betting) return;
-
-    final existing = _bets[betId];
-    if (existing == null || existing.chips.isEmpty) return;
-
-    final chips = List<double>.from(existing.chips);
-    final removedChip = chips.removeLast();
-    final newAmount = existing.amount - removedChip;
-
-    if (chips.isEmpty) {
-      _bets.remove(betId);
-    } else {
-      _bets[betId] = PlacedBet(betId: betId, amount: newAmount, chips: chips);
-    }
-
-    if (_deleteMode && _bets.isEmpty) {
-      _deleteMode = false;
-    }
+    final index = _betPlacementHistory.lastIndexWhere((chip) => chip.betId == betId);
+    if (index < 0) return;
+    _betPlacementHistory.removeAt(index);
+    _removeTopChip(betId);
     notifyListeners();
   }
 
-  /// Clear only the most recently placed chip (Undo).
+  /// Undo the most recent placement, including grouped racetrack wagers.
   void clearLastBet() {
     if (_phase != GamePhase.betting || _betPlacementHistory.isEmpty) return;
-
-    final lastAction = _betPlacementHistory.removeLast();
-    final String betId = lastAction['betId'];
-    final double amount = lastAction['amount'];
-
-    final existing = _bets[betId];
-    if (existing == null) return;
-
-    final chips = List<double>.from(existing.chips);
-    final lastChipIndex = chips.lastIndexOf(amount);
-    if (lastChipIndex == -1) return;
-
-    chips.removeAt(lastChipIndex);
-    final newAmount = existing.amount - amount;
-
-    if (chips.isEmpty) {
-      _bets.remove(betId);
-    } else {
-      _bets[betId] = PlacedBet(betId: betId, amount: newAmount, chips: chips);
-    }
-
-    if (_deleteMode && _bets.isEmpty) {
-      _deleteMode = false;
-    }
+    final action = _betPlacementHistory.last.action;
+    do {
+      _removeTopChip(_betPlacementHistory.removeLast().betId);
+    } while (_betPlacementHistory.isNotEmpty && _betPlacementHistory.last.action == action);
     notifyListeners();
   }
 
@@ -335,12 +333,13 @@ class GameProvider extends ChangeNotifier {
       return false;
     }
     _bets = next;
-    for (final entry in _betPlacementHistory) {
-      if (isInsideBet(entry['betId'] as String)) {
-        entry['amount'] = (entry['amount'] as double) + delta;
+    for (var i = 0; i < _betPlacementHistory.length; i++) {
+      final chip = _betPlacementHistory[i];
+      if (isInsideBet(chip.betId)) {
+        _betPlacementHistory[i] = (betId: chip.betId, amount: chip.amount + delta, action: chip.action);
       }
     }
-    _betPlacementHistory.removeWhere((entry) => (entry['amount'] as double) <= 0);
+    _betPlacementHistory.removeWhere((chip) => chip.amount <= 0);
     if (_bets.isEmpty) _deleteMode = false;
     _deleteModeTarget = null;
     soundEngine.playSwoosh();
@@ -367,13 +366,16 @@ class GameProvider extends ChangeNotifier {
         betId: betId,
         amount: bet.amount * 2,
         chips: bet.chips.map((c) => c * 2).toList(),
+        customColor: bet.customColor,
+        playerInitial: bet.playerInitial,
       );
     });
     _bets = nextBets;
 
     // Double the amounts in history
-    for (var entry in _betPlacementHistory) {
-      entry['amount'] = (entry['amount'] as double) * 2;
+    for (var i = 0; i < _betPlacementHistory.length; i++) {
+      final chip = _betPlacementHistory[i];
+      _betPlacementHistory[i] = (betId: chip.betId, amount: chip.amount * 2, action: chip.action);
     }
 
     soundEngine.play2XClick();
@@ -393,28 +395,11 @@ class GameProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Pop the last (highest value) chip from a specific bet zone.
+  /// Pop the top chip from a bet zone.
   void popLastChip(String betId) {
-    if (_phase != GamePhase.betting) return;
-
-    final existing = _bets[betId];
-    if (existing == null || existing.chips.isEmpty) return;
-
-    final chips = List<double>.from(existing.chips);
-    final removedChip = chips.removeLast();
-    final newAmount = existing.amount - removedChip;
-
-    if (chips.isEmpty) {
-      _bets.remove(betId);
-    } else {
-      _bets[betId] = PlacedBet(betId: betId, amount: newAmount, chips: chips);
-    }
-
+    if (_phase != GamePhase.betting || !_bets.containsKey(betId)) return;
+    removeBet(betId);
     soundEngine.playSwoosh();
-    if (_deleteMode && _bets.isEmpty) {
-      _deleteMode = false;
-    }
-    notifyListeners();
   }
 
   /// Clear all chips from a specific bet zone.
@@ -422,6 +407,7 @@ class GameProvider extends ChangeNotifier {
     if (_phase != GamePhase.betting) return;
 
     _bets.remove(betId);
+    _betPlacementHistory.removeWhere((chip) => chip.betId == betId);
     soundEngine.playSwoosh();
 
     if (_deleteMode && _bets.isEmpty) {
@@ -433,6 +419,10 @@ class GameProvider extends ChangeNotifier {
   /// Re-apply the bets from the previous spin.
   void rebet() {
     if (_phase != GamePhase.betting || _lastSpinBets.isEmpty) return;
+    if (_lastSpinBets.keys.any((id) => !Bets.supportsWheel(id, _wheelType))) {
+      triggerFundError('The previous wager contains bets unavailable on this wheel');
+      return;
+    }
 
     final double lastTotal = _lastSpinBets.values.fold(
       0.0,
@@ -443,26 +433,22 @@ class GameProvider extends ChangeNotifier {
       return;
     }
 
-    _bets = Map.from(_lastSpinBets).map(
-      (key, value) => MapEntry(
-        key,
-        PlacedBet(
-          betId: value.betId,
-          amount: value.amount,
-          chips: List.from(value.chips),
-        ),
-      ),
-    );
-
-    _betPlacementHistory.clear();
-    _lastSpinBets.forEach((id, bet) {
-      for (var c in bet.chips) {
-        _betPlacementHistory.add({'betId': id, 'amount': c});
-      }
-    });
-
+    _bets = _copyBets(_lastSpinBets);
+    _betPlacementHistory
+      ..clear()
+      ..addAll(_lastSpinPlacements);
     notifyListeners();
   }
+
+  Map<String, PlacedBet> _copyBets(Map<String, PlacedBet> source) => source.map(
+    (id, bet) => MapEntry(id, PlacedBet(
+      betId: id,
+      amount: bet.amount,
+      chips: List.of(bet.chips),
+      customColor: bet.customColor,
+      playerInitial: bet.playerInitial,
+    )),
+  );
 
   /// Set the phase.
   void setPhase(GamePhase nextPhase) {
@@ -472,6 +458,11 @@ class GameProvider extends ChangeNotifier {
 
   /// Set wheel type.
   void setWheelType(WheelType type) {
+    if (_phase != GamePhase.betting || type == _wheelType) return;
+    if (_bets.keys.any((id) => !Bets.supportsWheel(id, type))) {
+      triggerFundError('Remove wheel-specific bets before switching wheels');
+      return;
+    }
     _wheelType = type;
     notifyListeners();
   }
@@ -498,18 +489,16 @@ class GameProvider extends ChangeNotifier {
     if (_phase != GamePhase.betting && _phase != GamePhase.locked) return null;
 
     final double betTotal = totalBet;
+    if (betTotal > _balance) {
+      _phase = GamePhase.betting;
+      triggerFundError();
+      return null;
+    }
+
     // A no-wager spin leaves the last wager available for Rebet.
     if (betTotal > 0) {
-      _lastSpinBets = _bets.map(
-        (key, value) => MapEntry(
-          key,
-          PlacedBet(
-            betId: value.betId,
-            amount: value.amount,
-            chips: List.from(value.chips),
-          ),
-        ),
-      );
+      _lastSpinBets = _copyBets(_bets);
+      _lastSpinPlacements = List.of(_betPlacementHistory);
     }
 
     _balance -= betTotal;
@@ -524,16 +513,16 @@ class GameProvider extends ChangeNotifier {
 
     // Sync deduction with server in the background — do not block the spin
     // animation on the network round-trip.
-    unawaited(
-      _userService
-          .updateBalance(amount: betTotal, action: 'decrement')
-          .catchError((e) {
-            debugPrint(
-              'GameProvider: Error decrementing balance on server: $e',
-            );
-            return _balance;
-          }),
-    );
+    if (betTotal > 0) {
+      unawaited(
+        _userService
+            .updateBalance(amount: betTotal, action: 'decrement')
+            .catchError((e) {
+              debugPrint('GameProvider: Error decrementing balance on server: $e');
+              return _balance;
+            }),
+      );
+    }
 
     return result;
   }
@@ -658,6 +647,11 @@ class GameProvider extends ChangeNotifier {
   /// Mirrors the web's useGameState.applyStageBets.
   void applyStageBets(List<StageBet> stageBets) {
     if (_phase != GamePhase.betting) return;
+    if (stageBets.any((bet) => !Bets.supportsWheel(bet.position, _wheelType) ||
+        !bet.amount.isFinite || bet.amount <= 0)) {
+      triggerFundError('This strategy stage contains an unavailable bet');
+      return;
+    }
 
     final double stageTotal = stageBets.fold(
       0.0,
@@ -668,19 +662,11 @@ class GameProvider extends ChangeNotifier {
       return;
     }
 
-    final next = <String, PlacedBet>{};
+    _bets.clear();
     _betPlacementHistory.clear();
-    for (final b in stageBets) {
-      final amount = b.amount.toDouble();
-      next[b.position] = PlacedBet(
-        betId: b.position,
-        amount: amount,
-        chips: [amount],
-        playerInitial: 'S',
-      );
-      _betPlacementHistory.add({'betId': b.position, 'amount': amount});
+    for (final bet in stageBets) {
+      _appendChips(bet.position, [bet.amount.toDouble()], Object(), playerInitial: 'S');
     }
-    _bets = next;
 
     soundEngine.playSwoosh();
     notifyListeners();

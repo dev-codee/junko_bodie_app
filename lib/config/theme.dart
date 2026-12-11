@@ -71,6 +71,31 @@ class AppColors {
   static const Color pageBackground = Color(0xFF0B2B1D);
 }
 
+Color tablePocketBackground(String color, String appearance) {
+  if (appearance == 'minimal') return Colors.transparent;
+  if (appearance == 'modern') {
+    return switch (color) {
+      'red' => const Color(0xFFC9474E),
+      'green' => const Color(0xFF217C60),
+      _ => const Color(0xFF354350),
+    };
+  }
+  return switch (color) {
+    'red' => AppColors.rouletteRed,
+    'green' => AppColors.rouletteGreen,
+    _ => AppColors.rouletteBlack,
+  };
+}
+
+Color tablePocketText(String color, String appearance) {
+  if (appearance != 'minimal') return Colors.white;
+  return switch (color) {
+    'red' => const Color(0xFFFFC4C0),
+    'green' => const Color(0xFFA3FFC4),
+    _ => Colors.white,
+  };
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Spacing
 // ──────────────────────────────────────────────────────────────────────────────

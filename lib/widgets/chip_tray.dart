@@ -11,6 +11,7 @@ class ChipTray extends StatelessWidget {
   final double totalBet;
   final bool disabled;
   final double chipSize;
+  final EdgeInsetsGeometry padding;
 
   const ChipTray({
     super.key,
@@ -20,6 +21,7 @@ class ChipTray extends StatelessWidget {
     required this.totalBet,
     this.disabled = false,
     this.chipSize = 38,
+    this.padding = const EdgeInsets.only(right: 8),
   });
 
   @override
@@ -28,7 +30,7 @@ class ChipTray extends StatelessWidget {
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.only(right: 8.0),
+      padding: padding,
       child: Row(
           // Left-align so the chips hug the left edge and don't run under the
           // centered floating player card.

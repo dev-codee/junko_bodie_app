@@ -11,6 +11,7 @@ import 'package:junko_bodie/models/player.dart';
 import 'package:junko_bodie/services/user_service.dart';
 import 'package:junko_bodie/providers/game_provider.dart';
 import 'package:junko_bodie/widgets/roulette_table.dart';
+import 'package:junko_bodie/widgets/racetrack_overlay.dart';
 import 'package:junko_bodie/widgets/result_display.dart';
 import 'package:junko_bodie/widgets/win_celebration.dart';
 import 'package:junko_bodie/widgets/chip_tray.dart';
@@ -36,6 +37,8 @@ class _GameScreenState extends State<GameScreen> {
   bool _awaitingStrategyChoice = false;
   bool _stagePopulated = false;
   GameProvider? _gameProvider; // captured for safe use in dispose()
+  final _betTime = ValueNotifier<int>(30);
+  bool _racetrackOpen = false;
 
   @override
   void initState() {
@@ -87,7 +90,19 @@ class _GameScreenState extends State<GameScreen> {
 
     // Stop background music when leaving the game
     soundEngine.stopBackgroundMusic();
+    _betTime.dispose();
     super.dispose();
+  }
+
+  Future<void> _openRacetrack(GameProvider provider) async {
+    if (_racetrackOpen || provider.phase != GamePhase.betting) return;
+    _racetrackOpen = true;
+    soundEngine.playClick();
+    try {
+      await RacetrackOverlay.show(context, provider, _betTime);
+    } finally {
+      _racetrackOpen = false;
+    }
   }
 
   Future<void> _loadUserProfile() async {
@@ -260,8 +275,9 @@ class _GameScreenState extends State<GameScreen> {
                       : const EdgeInsets.only(left: 0.0, right: 5.0),
                   child: RouletteTable(
                     key: const ValueKey('solo_roulette_table'),
-                    tournamentMode: false,
-
+                    onBetTimeChanged: (seconds) {
+                      if (mounted) _betTime.value = seconds;
+                    },
                   ),
                 ),
               ),
@@ -364,6 +380,21 @@ class _GameScreenState extends State<GameScreen> {
           const SizedBox(width: 4),
           // Spin History List
           Expanded(child: SpinHistoryWidget(history: provider.history)),
+          TextButton(
+            onPressed: provider.phase == GamePhase.betting
+                ? () => unawaited(_openRacetrack(provider))
+                : null,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.textPrimary,
+              backgroundColor: AppColors.deepGreen,
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              side: const BorderSide(color: AppColors.gold),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
+            ),
+            child: const Text('Racetrack', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+          ),
+          const SizedBox(width: 8),
           // Strategy (staged betting) Selector
           const StagedBettingSelector(),
           const SizedBox(width: 8),

@@ -1,3 +1,7 @@
+import 'rng.dart';
+
+typedef BetChipCount = ({String betId, int chips});
+
 enum BetType {
   straight,
   split,
@@ -49,6 +53,16 @@ class PlacedBet {
 }
 
 class Bets {
+  static const _europeanOnly = {'split-0-3', 'trio-0-2-3', 'basket-0-1-2-3'};
+
+  static bool supportsWheel(String betId, WheelType wheel) {
+    final bet = betMap[betId];
+    if (bet == null) return false;
+    return wheel == WheelType.american
+        ? !_europeanOnly.contains(betId)
+        : !bet.numbers.contains(37);
+  }
+
   static const Map<BetType, int> payoutMultipliers = {
     BetType.straight: 35,
     BetType.split: 17,
