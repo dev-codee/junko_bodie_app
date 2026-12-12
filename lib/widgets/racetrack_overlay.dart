@@ -19,22 +19,33 @@ class RacetrackOverlay extends StatefulWidget {
     super.key,
     required this.game,
     required this.betTime,
+    this.initialChipsPerBet = 1,
+    this.onChipsPerBetChanged,
   });
 
   final GameProvider game;
   final ValueListenable<int> betTime;
+  final int initialChipsPerBet;
+  final ValueChanged<int>? onChipsPerBetChanged;
 
   static Future<void> show(
     BuildContext context,
     GameProvider game,
-    ValueListenable<int> betTime,
-  ) {
+    ValueListenable<int> betTime, {
+    int initialChipsPerBet = 1,
+    ValueChanged<int>? onChipsPerBetChanged,
+  }) {
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: false,
       barrierColor: AppColors.overlay,
       transitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (_, _, _) => RacetrackOverlay(game: game, betTime: betTime),
+      pageBuilder: (_, _, _) => RacetrackOverlay(
+        game: game,
+        betTime: betTime,
+        initialChipsPerBet: initialChipsPerBet,
+        onChipsPerBetChanged: onChipsPerBetChanged,
+      ),
     );
   }
 
@@ -58,7 +69,7 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
   List<int> _preview = [];
   _BetMode _mode = _BetMode.presets;
   int _neighbors = 2;
-  int _units = 1;
+  late int _units = widget.initialChipsPerBet;
   String? _notice;
   bool _closing = false;
 
@@ -114,19 +125,31 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
   }
 
   void _place(List<BetChipCount> legs, List<int> pockets, String label) {
+    if (_game.deleteMode) return;
     final added = _game.placeWager(legs, units: _units);
-    final cost =
-        legs.fold<int>(0, (total, leg) => total + leg.chips) * _unitPrice;
+    final chipCount =
+        legs.fold<int>(0, (total, leg) => total + leg.chips) * _units;
+    final cost = chipCount * _game.selectedChip;
+    final breakdown = chipCount > 1
+        ? '$chipCount × ${_money(_game.selectedChip)} = '
+        : '';
     if (added && _game.fundError != null) _game.setFundError(null);
     setState(() {
       _preview = pockets;
-      _notice = added ? '$label · ${_money(cost)} placed' : null;
+      _notice = added ? '$label · $breakdown${_money(cost)} placed' : null;
       if (added && _mode == _BetMode.custom) _custom.clear();
     });
   }
 
   void _tapPocket(int pocket) {
     if (_game.phase != GamePhase.betting) return;
+    if (_game.deleteMode) {
+      final betId = Racetrack.straightBetId(pocket);
+      if (_game.bets.containsKey(betId)) {
+        _editBoard(() => _game.popLastChip(betId));
+      }
+      return;
+    }
     if (_mode == _BetMode.custom) {
       setState(() {
         if (!_custom.add(pocket)) _custom.remove(pocket);
@@ -185,6 +208,7 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
                         const SizedBox(height: 4),
                         _buildModes(),
                         _buildBetOptions(),
+                        _buildWagerSettings(),
                         if (_notice != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
@@ -304,7 +328,11 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
     final order = Racetrack.order(_game.wheelType);
     final topEnd = _american ? 19 : 18;
     final bottomStart = _american ? 20 : 21;
-    final highlighted = _mode == _BetMode.custom ? _custom : _preview.toSet();
+    final highlighted = _game.deleteMode
+        ? const <int>{}
+        : _mode == _BetMode.custom
+        ? _custom
+        : _preview.toSet();
     final top = order.sublist(1, topEnd);
     final bottom = order.sublist(bottomStart).reversed;
 
@@ -353,7 +381,9 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
                             ),
                             child: Center(
                               child: Text(
-                                highlighted.isEmpty
+                                _game.deleteMode
+                                    ? 'Tap a wagered pocket to remove one chip'
+                                    : highlighted.isEmpty
                                     ? 'Clockwise wheel order'
                                     : '${highlighted.length} selected pockets',
                                 textAlign: TextAlign.center,
@@ -411,27 +441,38 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
   Widget _pocket(int number, Set<int> highlighted) {
     final label = RNG.getDisplayNumber(number);
     final betId = Racetrack.straightBetId(number);
-    final balance = _game.bets[betId]?.amount;
+    final bet = _game.bets[betId];
     final color = RNG.getNumberColor(number);
     final active = highlighted.contains(number);
+    final removable = _game.deleteMode && bet != null;
+    final chipCount = bet?.chips.length ?? 0;
     return Semantics(
       key: ValueKey('racetrack-pocket-$number'),
-      label: balance == null
+      label: bet == null
           ? 'Pocket $label'
-          : 'Pocket $label, ${_money(balance)} wager',
+          : 'Pocket $label, ${_money(bet.amount)} wager, '
+                '$chipCount ${chipCount == 1 ? 'chip' : 'chips'}'
+                '${removable ? ', remove one chip' : ''}',
       selected: active,
       button: true,
+      enabled: !_game.deleteMode || removable,
       child: Ink(
         decoration: BoxDecoration(
           color: tablePocketBackground(color, _game.tableAppearance),
           border: Border.all(
-            color: active ? _cream : const Color(0xFF426E61),
-            width: active ? 1.5 : 0.4,
+            color: removable
+                ? const Color(0xFFFF948B)
+                : active
+                ? _cream
+                : const Color(0xFF426E61),
+            width: active || removable ? 1.5 : 0.4,
           ),
         ),
         child: InkWell(
-          onTap: () => _tapPocket(number),
-          onLongPress: balance != null && _mode != _BetMode.custom
+          onTap: !_game.deleteMode || removable
+              ? () => _tapPocket(number)
+              : null,
+          onLongPress: bet != null && _mode != _BetMode.custom
               ? () => _editBoard(() => _game.popLastChip(betId))
               : null,
           child: Stack(
@@ -460,14 +501,14 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
                   ),
                 ),
               ),
-              if (balance != null)
+              if (bet != null)
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: -_wagerChipSize / 2,
                   child: IgnorePointer(
                     child: ExcludeSemantics(
-                      child: Center(child: _wagerChip(balance)),
+                      child: Center(child: _wagerChip(bet.amount)),
                     ),
                   ),
                 ),
@@ -495,11 +536,7 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
         shape: BoxShape.circle,
         border: Border.all(color: Colors.white60),
         boxShadow: const [
-          BoxShadow(
-            color: Colors.black54,
-            blurRadius: 3,
-            offset: Offset(0, 2),
-          ),
+          BoxShadow(color: Colors.black54, blurRadius: 3, offset: Offset(0, 2)),
         ],
       ),
       child: FittedBox(
@@ -565,8 +602,8 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
         'Tap the first of $_halfSize consecutive pockets clockwise.',
       _BetMode.custom =>
         'Build your own group of pockets anywhere on the wheel. Tap to add or '
-        'remove pockets, then place the same straight-up wager on each '
-        'selected pocket in one go.',
+            'remove pockets, then place the same straight-up wager on each '
+            'selected pocket in one go.',
       _BetMode.presets => _preview.map(RNG.getDisplayNumber).join(', '),
     };
 
@@ -583,7 +620,13 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
                     padding: const EdgeInsets.only(right: 6),
                     child: _action(
                       '${preset.name}\n${_money(preset.chipCount * _unitPrice)} · ${preset.pockets.length} pockets',
-                      () => _place(preset.legs, preset.pockets, preset.name),
+                      _game.deleteMode
+                          ? null
+                          : () => _place(
+                              preset.legs,
+                              preset.pockets,
+                              preset.name,
+                            ),
                     ),
                   ),
               ],
@@ -622,7 +665,7 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
               ),
               _action(
                 'Place ${_money(_custom.length * _unitPrice)} wager',
-                _custom.isEmpty
+                _custom.isEmpty || _game.deleteMode
                     ? null
                     : () {
                         final pockets = _custom.toList();
@@ -633,6 +676,62 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
                         );
                       },
               ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _buildWagerSettings() {
+    final sharedWagers = _game.deleteMode
+        ? _game.bets.values.where(
+            (bet) => Bets.betMap[bet.betId]?.type != BetType.straight,
+          )
+        : const <PlacedBet>[];
+    const textStyle = TextStyle(
+      color: _cream,
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildStepper('Chips per bet', _units, 10, (value) {
+              setState(() => _units = value);
+              widget.onChipsPerBetChanged?.call(value);
+            }),
+            Text('${_money(_unitPrice)} per straight-up bet', style: textStyle),
+            Text('Balance ${_money(_game.balance)}', style: textStyle),
+            Text('Total bet ${_money(_game.totalBet)}', style: textStyle),
+          ],
+        ),
+        if (sharedWagers.isNotEmpty)
+          ExpansionTile(
+            title: const Text('Shared board wagers', style: textStyle),
+            tilePadding: EdgeInsets.zero,
+            children: [
+              for (final bet in sharedWagers)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    Bets.betMap[bet.betId]?.label ?? bet.betId,
+                    style: textStyle,
+                  ),
+                  subtitle: Text(_money(bet.amount), style: textStyle),
+                  trailing: IconButton(
+                    tooltip:
+                        'Remove one chip from ${Bets.betMap[bet.betId]?.label ?? bet.betId}',
+                    color: _cream,
+                    icon: const Icon(Icons.close),
+                    onPressed: () =>
+                        _editBoard(() => _game.popLastChip(bet.betId)),
+                  ),
+                ),
             ],
           ),
       ],
@@ -681,16 +780,39 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
       disabled: !canBet,
       padding: const EdgeInsets.fromLTRB(2, 4, 8, 4),
     );
-    final units = _buildStepper(
-      'Chips per bet',
-      _units,
-      10,
-      (value) => setState(() => _units = value),
-    );
     final actions = Wrap(
       spacing: 4,
       runSpacing: 2,
       children: [
+        Tooltip(
+          message: 'Toggle remove bets mode',
+          child: Semantics(
+            toggled: _game.deleteMode,
+            child: _action(
+              _game.deleteMode ? 'X OFF' : 'X',
+              canEdit ? () => _editBoard(_game.toggleDeleteMode) : null,
+              danger: _game.deleteMode,
+            ),
+          ),
+        ),
+        Tooltip(
+          message: 'Add \$1 to each inside chip',
+          child: _action(
+            '+1',
+            _game.canIncrementAllChips
+                ? () => _editBoard(() => _game.adjustAllChips(1))
+                : null,
+          ),
+        ),
+        Tooltip(
+          message: 'Subtract \$1 from each inside chip',
+          child: _action(
+            '−1',
+            canBet && _game.hasInsideChips
+                ? () => _editBoard(() => _game.adjustAllChips(-1))
+                : null,
+          ),
+        ),
         _action('Clear', canEdit ? () => _editBoard(_game.clearBets) : null),
         _action('Undo', canEdit ? () => _editBoard(_game.clearLastBet) : null),
         _action(
@@ -701,15 +823,6 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
         _action('Spin', canBet ? _spin : null, primary: true),
       ],
     );
-    final totals = Text(
-      'Balance ${_money(_game.balance)}   ·   Total bet ${_money(_game.totalBet)}',
-      style: const TextStyle(
-        color: _cream,
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-      ),
-    );
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       decoration: const BoxDecoration(
@@ -720,30 +833,16 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
         builder: (_, constraints) {
           if (constraints.maxWidth >= 770 &&
               MediaQuery.textScalerOf(context).scale(12) <= 14) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            return Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(child: tray),
-                    units,
-                    actions,
-                  ],
-                ),
-                totals,
+                Expanded(child: tray),
+                actions,
               ],
             );
           }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              tray,
-              Wrap(
-                spacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [units, totals, actions],
-              ),
-            ],
+            children: [tray, actions],
           );
         },
       ),
@@ -780,12 +879,21 @@ class _RacetrackOverlayState extends State<RacetrackOverlay> {
     );
   }
 
-  Widget _action(String text, VoidCallback? onPressed, {bool primary = false}) {
+  Widget _action(
+    String text,
+    VoidCallback? onPressed, {
+    bool primary = false,
+    bool danger = false,
+  }) {
     return OutlinedButton(
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
         foregroundColor: _cream,
-        backgroundColor: primary ? AppColors.feltGreen : _felt,
+        backgroundColor: danger
+            ? const Color(0xFF701F28)
+            : primary
+            ? AppColors.feltGreen
+            : _felt,
         minimumSize: const Size(44, 38),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         side: BorderSide(

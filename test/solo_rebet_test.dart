@@ -129,6 +129,7 @@ void main() {
       addTearDown(game.dispose);
       final seconds = ValueNotifier<int>(17);
       addTearDown(seconds.dispose);
+      var chipsPerBet = 1;
       game.setBalance(100);
       game.setSelectedChip(1);
       await tester.pumpWidget(
@@ -136,7 +137,13 @@ void main() {
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
-                onPressed: () => RacetrackOverlay.show(context, game, seconds),
+                onPressed: () => RacetrackOverlay.show(
+                  context,
+                  game,
+                  seconds,
+                  initialChipsPerBet: chipsPerBet,
+                  onChipsPerBetChanged: (value) => chipsPerBet = value,
+                ),
                 child: const Text('Open racetrack'),
               ),
             ),
@@ -177,6 +184,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(game.bets.keys, ['straight-0']);
 
+      final moreChips = find.byTooltip('Increase chips per bet');
+      await tester.ensureVisible(moreChips);
+      await tester.tap(moreChips);
+      await tester.pumpAndSettle();
+      expect(find.text('\$2 per straight-up bet'), findsOneWidget);
+
+      final straightUp = find.text('Straight Up');
+      await tester.ensureVisible(straightUp);
+      await tester.tap(straightUp);
+      await tester.pumpAndSettle();
+      final zero = find.byKey(const ValueKey('racetrack-pocket-0'));
+      await tester.ensureVisible(zero);
+      await tester.tap(zero);
+      await tester.pumpAndSettle();
+      expect(game.bets['straight-0']!.chips, [1, 1, 1]);
+      expect(find.text('Pocket 0 · 2 × \$1 = \$2 placed'), findsOneWidget);
+
+      await tester.tap(find.text('+1'));
+      await tester.pumpAndSettle();
+      expect(game.bets['straight-0']!.chips, [2, 2, 2]);
+      await tester.tap(find.text('−1'));
+      await tester.pumpAndSettle();
+      expect(game.bets['straight-0']!.chips, [1, 1, 1]);
+
+      await tester.tap(find.text('X'));
+      await tester.pumpAndSettle();
+      await tester.tap(zero);
+      await tester.pumpAndSettle();
+      expect(game.bets['straight-0']!.chips, [1, 1]);
+      await tester.tap(zero);
+      await tester.pumpAndSettle();
+      expect(game.bets['straight-0']!.chips, [1]);
+      await tester.tap(find.text('X OFF'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byTooltip('Close racetrack'));
       await tester.pumpAndSettle();
       expect(game.totalBet, 1);
@@ -184,6 +226,7 @@ void main() {
       game.setWheelType(WheelType.european);
       await open();
       expect(find.text('European Racetrack'), findsOneWidget);
+      expect(find.text('\$2 per straight-up bet'), findsOneWidget);
       expect(find.byKey(const ValueKey('racetrack-pocket-37')), findsNothing);
       await tester.tap(find.text('Spin'));
       await tester.pumpAndSettle();

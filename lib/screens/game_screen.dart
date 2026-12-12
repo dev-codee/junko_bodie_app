@@ -39,6 +39,7 @@ class _GameScreenState extends State<GameScreen> {
   GameProvider? _gameProvider; // captured for safe use in dispose()
   final _betTime = ValueNotifier<int>(30);
   bool _racetrackOpen = false;
+  int _racetrackChipsPerBet = 1;
 
   @override
   void initState() {
@@ -99,7 +100,13 @@ class _GameScreenState extends State<GameScreen> {
     _racetrackOpen = true;
     soundEngine.playClick();
     try {
-      await RacetrackOverlay.show(context, provider, _betTime);
+      await RacetrackOverlay.show(
+        context,
+        provider,
+        _betTime,
+        initialChipsPerBet: _racetrackChipsPerBet,
+        onChipsPerBetChanged: (count) => _racetrackChipsPerBet = count,
+      );
     } finally {
       _racetrackOpen = false;
     }
